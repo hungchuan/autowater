@@ -3,10 +3,11 @@
 #include <ESP8266WiFi.h>
 #include <ESP8266WebServer.h>
 #include <EEPROM.h>
-#include <Timer.h>
+//#include <Timer.h>
 //#include "Gsender.h"
 #include "HTTPSRedirect.h"
-#include "sscanf.h"
+//#include "sscanf.h"
+#include <Ticker.h>
 
 
 
@@ -17,8 +18,13 @@ boolean stringComplete = false;  // whether the string is complete
 
 //Ryan begin
 #define ledPin 2 // GPIO2
-#define Spray_Enable_Pin 13 // GPIO13
-#define buttonPin 12 // GPIO12
+#define Spray_Enable_Pin_RF 13 // GPIO13
+#define Spray_Enable_Pin_2F 12//12 // GPIO12
+
+#define Spray_On  LOW
+#define Spray_Off HIGH  
+
+//#define spray_2F_period 120
 
 //thingspeak begin
 #define HOST_thingspeak 	"api.thingspeak.com" // ThingSpeak IP Address: 184.106.153.149
@@ -37,17 +43,21 @@ String FIELD6 = "&field6=";
 #define sleep_time 60 * 60 * 8 // 4 hours
 
 #define Timer0_period 1    //Seconds
-Timer t_Timer_0;
+//Timer t_Timer_0;
+Ticker secondTick;
 
 enum System_Status
 {
 	system_init,
 	power_on,
-	spray,
+	spray1_2F,
+	spray1_RF,
 	sleep,
-	spray2,
+	spray2_2F,
+	spray2_RF,
 	sleep2,
-	manual
+	manual_2F,
+	manual_RF
 };
 
 int e_system_status = 0;
@@ -64,7 +74,8 @@ int water_time_2=15;
 int water_enable=0;
 int water_enable_temp=0;
 int current_time=0;
-int water_period=60;
+int water_period_RF=60;
+int water_period_2F=60;
 int Spray_frequency=0;
 int spray_data[52];
 int intData;
@@ -77,8 +88,6 @@ int int_year,int_minute,int_second,int_month;
 char c_theDate[50],c_week[5],c_month[5];
 char inChar;
 bool WiFi_connected=true;
-bool sleep_flag=false;
-int current_time_temp=0;
 
 
 #define server_id        spray_data[0]
@@ -134,7 +143,7 @@ const char* host_google = "script.google.com";
 const char* googleRedirHost = "script.googleusercontent.com";
 //const char *GScriptId = "AKfycbwR6D4-TIARID4xyeCWYmwkcKAlXyvFh-ReYHxO-Cqua-UKozI";  //auto water test
 const char *GScriptId = "AKfycbwowtJ8_bnR2VugFBCZJLMAS8fZNhI1fiDQ71y_2puaCZwYC2BU";  //APP test2
-
+//const char *GScriptId = "AKfycbzLs-injUn-KDVBmg2wthc_E4wYscETncgq129Ezj2mU-HSaYS-";
 
 
 
@@ -148,8 +157,11 @@ const int httpsPort = 443;
 //const char* fingerprint = "94 2F 19 F7 A8 B4 5B 09 90 34 36 B2 2A C4 7F 17 06 AC 6A 2E";
 //const char* fingerprint = "F0 5C 74 77 3F 6B 25 D7 3B 66 4D 43 2F 7E BC 5B E9 28 86 AD";
 //const char* fingerprint2 = "94 64 D8 75 DE 5D 3A E6 3B A7 B6 15 52 72 CC 51 7A BA 2B BE";
-const char* fingerprint = "07 EB DC 3D D6 DC BF C2 DD 7D B1 95 6F 38 A1 09 1A 66 8F 33";
+//const char* fingerprint = "07 EB DC 3D D6 DC BF C2 DD 7D B1 95 6F 38 A1 09 1A 66 8F 33";
+//const char* fingerprint = "B8 82 C0 F3 61 11 C6 FA 6D A5 61 85 00 D0 25 BD 85 9C 31 AB";
+const char* fingerprint = "B8 82 C0 F3 61 11 C6 FA 6D A5 61 85 00 D0 25 BD 85 9C 31 AB";
 
+/*
 // Write to Google Spreadsheet
 //String url = String("/macros/s/") + GScriptId + "/exec?value=Hello";
 // Fetch Google Calendar events for 1 week ahead
@@ -158,21 +170,34 @@ String url2 = String("/macros/s/") + GScriptId + "/exec?cal";
 String url3 = String("/macros/s/") + GScriptId + "/exec?read";
 
 String url_google = String("/macros/s/") + GScriptId + "/exec?";
+*/
+
+// Write to Google Spreadsheet
+//String url = String("/macros/s/") + GScriptId + "/exec?value=Hello";  cmd=time
+//String url = String("/macros/s/") + GScriptId + "/exec?cmd=time";  
+String url = String("/macros/s/") + GScriptId + "/exec?value=Hello";
+String url_google = String("/macros/s/") + GScriptId + "/exec?";
+
+HTTPSRedirect* g_client = nullptr;
+
 
 void setup() {
-  Serial.begin(_baudrate);
-  Serial.flush();
+  Serial.begin(_baudrate);	
   delay(1000);
   
+  WiFi.softAP("AutoSpray");  // SSID: MyESP8266_AP, 密碼: 12345678
+  
   pinMode(ledPin, OUTPUT);	
-  pinMode(Spray_Enable_Pin, OUTPUT);	
-  digitalWrite(Spray_Enable_Pin, HIGH);	
-  pinMode(buttonPin, INPUT);	 
-  t_Timer_0.every(Timer0_period*1000, Timer0_callback_1s); 
+  pinMode(Spray_Enable_Pin_RF, OUTPUT);	
+  digitalWrite(Spray_Enable_Pin_RF, HIGH);	
+  pinMode(Spray_Enable_Pin_2F, OUTPUT);
+  digitalWrite(Spray_Enable_Pin_2F, HIGH);	
+  //pinMode(buttonPin, INPUT);	 
+  //t_Timer_0.every(Timer0_period*1000, Timer0_callback_1s); 
+  secondTick.attach(1,Timer0_callback_1s);
   get_time_period = 3;
   upload_period = 60;
   WiFi_connected=true;
-  sleep_flag=false;
 	
   e_system_status = system_init;
   power_status_counter = power_on_time;
@@ -241,9 +266,6 @@ void setup() {
       } 	  
   }
 */  
-
-  Serial.flush();
-
   if (true==wifi_connect())
   {
 	  get_time_form_google_sheet();
@@ -269,19 +291,26 @@ void setup() {
 //====================================================================================================================
 bool wifi_connect(void)
 {
+
   String esid(SystemData.eep_ssid);// = (String)SystemData.eep_ssid;
+  //String str_esid; // = (String)SystemData.eep_ssid;
+  esid = (String)SystemData.eep_ssid;
   Serial.print("SSID: ");
   Serial.println(esid);
   
   String epass(SystemData.eep_pass);// = (String)SystemData.eep_pass;
+  //String epass = (String)SystemData.eep_pass;
   Serial.print("PASS: ");
   Serial.println(epass);  
 
    if ( esid.length() > 1 ) 
    {
       WiFi.begin(esid.c_str(), epass.c_str());
+	  //WiFi.begin(myssid, mypassphrase);
       return testWifi();     
    } 
+   
+   return 0;
 	
 }
 //====================================================================================================================
@@ -433,48 +462,19 @@ void createWebServer(int webtype)
 
 void loop() {
     server.handleClient();
-    t_Timer_0.update();
+    //t_Timer_0.update();
 	uart_command();
 	remote_water();
-	sync_time(); //sync time from google every 10 minutes
+	sync_time();
 	upload_cloud();
 	EEP_save();
 
 	
 	if (int_date>31) return;
 	
-    Time_update(); // update time every 1 minute
+    Time_update();
 	
 	current_time = int_hour*100 + int_minute;	
-
-	if (current_time<600)
-	{
-	    read_from_google = 60;
-		get_time_period = 600;
-		upload_period = 60;
-		if (current_time_temp!=current_time)
-		{
-		    current_time_temp = current_time;
-			Serial.println(current_time);
-			Serial.println("sleep mode");
-		}
-        sleep_flag = true;
-	    return;
-	}
-
-	if (true == sleep_flag)
-	{
-		Serial.println("clean");
-		SystemData.date = 0;
-		SystemData.spraytime = 0;
-		SystemData.boot_count = 0;
-		EEPROM.put(eeAddress, SystemData);
-		EEPROM.commit();
-		Serial.println("wait 10 seconds then reboot");
-	    delay(10*1000);
-	    Serial.println("========reboot=======");
-		ESP.restart();			
-	}
 
 	//Serial.print("e_system_status = "); Serial.println(e_system_status); 
 	switch (e_system_status)
@@ -520,9 +520,9 @@ void loop() {
 			{
 				if (SystemData.spraytime == 0)
 				{
-					e_system_status = spray;
-					power_status_counter = water_period;
-					digitalWrite(Spray_Enable_Pin, LOW);	
+					e_system_status = spray1_2F;
+					power_status_counter = water_period_2F;
+					digitalWrite(Spray_Enable_Pin_2F, Spray_On);	
 					upload_period = 0; 
 				}
 				else
@@ -536,12 +536,14 @@ void loop() {
 			}
 				
 		break;
-			
-		case spray: 
+
+		case spray1_2F: 
 			if (0==power_status_counter)
 			{
-				e_system_status = sleep;
-				digitalWrite(Spray_Enable_Pin, HIGH);
+				e_system_status = spray1_RF;
+				power_status_counter = water_period_RF;
+				digitalWrite(Spray_Enable_Pin_2F, Spray_Off);
+				digitalWrite(Spray_Enable_Pin_RF, Spray_On);
 				SystemData.spraytime = SystemData.spraytime+1;
 				SystemData.eep_intData = intData;
 				save_flag = 1;												
@@ -549,7 +551,19 @@ void loop() {
 			}		    
 			
 		break;
-			
+		
+		case spray1_RF: 		
+			if (0==power_status_counter)
+			{
+				e_system_status = sleep;
+				digitalWrite(Spray_Enable_Pin_RF, Spray_Off);
+				SystemData.spraytime = SystemData.spraytime+1;
+				SystemData.eep_intData = intData;
+				save_flag = 1;												
+				upload_period = 0;          
+			}			
+		break;
+				
 		case sleep: 
 		    
 			if (current_time<water_time_2)
@@ -558,11 +572,11 @@ void loop() {
 			}
 			else if (current_time>=water_time_2)
 			{
-				if (SystemData.spraytime < 2)
+				if (SystemData.spraytime < 3)
 				{
-					e_system_status = spray2;
-					power_status_counter = water_period;
-					digitalWrite(Spray_Enable_Pin, LOW);
+					e_system_status = spray2_2F;
+					power_status_counter = water_period_2F;
+					digitalWrite(Spray_Enable_Pin_2F,Spray_On);
 					upload_period = 0;     
 				}
 				else
@@ -573,28 +587,55 @@ void loop() {
 			}
 		
 		break;		
+
+		case spray2_2F: 
+			if (0==power_status_counter)
+			{
+				e_system_status = spray2_RF;
+				power_status_counter = water_period_RF;
+				digitalWrite(Spray_Enable_Pin_2F, Spray_Off);
+				digitalWrite(Spray_Enable_Pin_RF, Spray_On);
+				SystemData.spraytime = SystemData.spraytime+1;
+				SystemData.eep_intData = intData;
+				save_flag = 1;												
+				upload_period = 0;          
+			}		    
 			
-		case spray2:			
+		break;
+		
+		case spray2_RF: 		
 			if (0==power_status_counter)
 			{
 				e_system_status = sleep2;
-				digitalWrite(Spray_Enable_Pin, HIGH);
+				digitalWrite(Spray_Enable_Pin_RF, Spray_Off);
 				SystemData.spraytime = SystemData.spraytime+1;
-				save_flag = 1;																								
-				upload_period = 0;     
-			}		    
-		
-		break;		
+				SystemData.eep_intData = intData;
+				save_flag = 1;												
+				upload_period = 0;          
+			}			
+		break;	
 		
 		case sleep2:
 
 		break;			
 		
-		case manual:
+		case manual_2F:
+			if (0==power_status_counter)
+			{
+				e_system_status = manual_RF;
+				power_status_counter = water_period_RF;
+				digitalWrite(Spray_Enable_Pin_2F, Spray_Off);	
+                digitalWrite(Spray_Enable_Pin_RF, Spray_On);					
+				upload_period = 0;          
+			}		    		
+		break;
+
+		case manual_RF:
 			if (0==power_status_counter)
 			{
 				e_system_status = power_on;
-				digitalWrite(Spray_Enable_Pin, HIGH);											
+				digitalWrite(Spray_Enable_Pin_2F, Spray_Off);	
+                digitalWrite(Spray_Enable_Pin_RF, Spray_Off);					
 				upload_period = 0;          
 			}		    		
 		break;
@@ -602,7 +643,8 @@ void loop() {
 		default:
 			e_system_status = power_on;
 			power_status_counter = power_on_time;
-			digitalWrite(Spray_Enable_Pin, HIGH);
+			digitalWrite(Spray_Enable_Pin_2F, Spray_Off);
+			digitalWrite(Spray_Enable_Pin_RF, Spray_Off);
 		break;			
 		
 	}		  
@@ -630,8 +672,13 @@ void Timer0_callback_1s()
 	if (read_from_google>0) read_from_google--;
 	
 	
-
-	if (e_system_status == spray)
+	if ((e_system_status == spray1_2F)||
+	   (e_system_status == spray1_RF)||
+	   (e_system_status == spray2_2F)||
+	   (e_system_status == spray2_RF)||
+	   (e_system_status == manual_2F)||
+	   (e_system_status == manual_RF)   
+	   )
 	{
 		LED_Status = 1;
 	}
@@ -690,7 +737,13 @@ void upload_to_thingspeak() {
   Serial.println(int_hour);
   Serial.println(c_hour);
   
-  if ((e_system_status==spray)||(e_system_status==spray2))
+  if ((e_system_status == spray1_2F)||
+	 (e_system_status == spray1_RF)||
+	 (e_system_status == spray2_2F)||
+	 (e_system_status == spray2_RF)||
+	 (e_system_status == manual_2F)||
+	 (e_system_status == manual_RF)   
+	 )
   {
 	  s_stray ="1";  
   }
@@ -735,7 +788,7 @@ void upload_to_thingspeak() {
 	    
       	delay(10);
       	//
-      	// ?��??�端伺�??��??��?訊息，�?式碼?�以寫在?�裡�?
+      	// ?��??�端伺�??��??��?訊息，�?式碼?�以寫在?�裡�?
       	//
 
 
@@ -797,9 +850,11 @@ void sync_time()
 		
 }
 //======================================================================================================================
+/*
 String getTime() 
 {
 	WiFiClient client;
+	
 	while (!!!client.connect("google.com", 80)) 
 	{
 		Serial.println("connection failed, retrying...");
@@ -831,6 +886,7 @@ String getTime()
 		}
 	}
 }
+*/
 //======================================================================================================================
 void get_time_form_google_sheet(void)
 {
@@ -853,6 +909,8 @@ void uart_command()
   char command[50];
   char ch;
   unsigned int id;
+  char command_1[20], command_2[20], new_data[20];
+  int rssi; 
   
   while (Serial.available()) {
     // get the new byte:
@@ -876,36 +934,52 @@ void uart_command()
   
     if (stringComplete) 
     {
-    
         stringComplete = false;
 		
-        if (inputString=="reboot")
-        {
-			Serial.println("========reboot=======");
-			ESP.restart();	
-        }		
-		
 		strcpy(command, inputString.c_str());
-        inputString = "";	
-	
+        inputString = "";		
+
 		switch (command[0])
 		{
 			case 'h':
 				 Serial.println("High");
-				 digitalWrite(Spray_Enable_Pin, LOW);			
+				 digitalWrite(Spray_Enable_Pin_RF, LOW);
+                 digitalWrite(Spray_Enable_Pin_2F, LOW);				 
 			break;
 
 			case 'l':
 				 Serial.println("Low");
-				 digitalWrite(Spray_Enable_Pin, HIGH);			
+				 digitalWrite(Spray_Enable_Pin_RF, HIGH);	
+                 digitalWrite(Spray_Enable_Pin_2F, HIGH);					 
 			break;
 			
 			case 's':
-				upload_period = 0;
-				Serial.println("spray");
-				e_system_status = spray;
-				power_status_counter = water_period;
-				digitalWrite(Spray_Enable_Pin, LOW);	        			
+			    Serial.println("===Set up system===");
+				if ((sscanf(command, "%s %s %s", command_1,command_2,new_data))==3)
+				{
+					Serial.print("command_1 =");
+					Serial.println(command_1);
+
+					Serial.print("command_2 =");
+					Serial.println(command_2);
+					
+					Serial.print("new_data =");
+					Serial.println(new_data);
+					
+					if(!strcmp (command_2,"ssid"))
+					{
+						strcpy(SystemData.eep_ssid,new_data);
+						Serial.print("New SSID = "); Serial.println(new_data);						
+					}
+					else if(!strcmp (command_2,"pw"))
+					{
+						strcpy(SystemData.eep_pass,new_data);
+						Serial.print("New PW = "); Serial.println(new_data);						
+					}
+
+					EEPROM.put(eeAddress, SystemData);
+					EEPROM.commit();
+				}             			
 			break;
 			
 			case 'c':
@@ -925,14 +999,22 @@ void uart_command()
 					Serial.print("New HW ID = "); Serial.println(SystemData.id);
 				}
 					
-			break;			
-
+			break;
+			
+			case 'w':
+			    rssi = WiFi.RSSI();  // 獲取當前 WiFi 信號強度
+				Serial.print("WiFi RSSI: ");
+				Serial.print(rssi);
+				Serial.println(" dBm");	
+			break;
+			
 			default:
 			    Serial.println("h : Spray_Enable_Pin = high");
 				Serial.println("l : Spray_Enable_Pin = low");
 				Serial.println("s : Spray now");
 				Serial.println("c : clean spay data ");
 				Serial.println("n id : set HW ID ");
+				Serial.println("w : show wif DB");
 			break;
 			
 		}
@@ -949,85 +1031,25 @@ void connect_to_google(int cell)
    String cmd_all;  
    char c_id[10];   
    char  *cPtr;
-   int wLen,j,i;
-   HTTPSRedirect* client = nullptr;
-   
+   int wLen,j,i;   
 
    sprintf(c_id,"%u",SystemData.id);
    String s_id(c_id);
    
   if (false==WiFi_connected) return;
-     
-  //HTTPSRedirect client(httpsPort);
-  // Use HTTPSRedirect class to create a new TLS connection
-  client = new HTTPSRedirect(httpsPort);
-  client->setInsecure();
-  client->setPrintResponseBody(true);
-  client->setContentTypeHeader("application/json");  
-  
-  Serial.print("Connecting to ");
-  Serial.println(host_google);
-
-  bool flag = false;
-  for ( i=0; i<5; i++){
-    //int retval = client.connect(host_google, httpsPort);
-	int retval = client->connect(host_google, httpsPort);
-    if (retval == 1) {
-       flag = true;
-       break;
-    }
-    else
-      Serial.println("Connection failed. Retrying...");
-  }
-
-  Serial.print("flag = ");
-  Serial.println(flag);
-	
-  if (!flag){
-    Serial.print("Could not connect to server: ");
-    Serial.println(host_google);
-    Serial.println("Exiting...");
-	delete client;
-	client = nullptr;
-    return;
-  }
-
-
-  Serial.flush();
-/*
-  if (client.verify(fingerprint, host_google)) {
-    Serial.println("Certificate match.");
-  } else {
-    Serial.println("Certificate mis-match");
-  }
-*/
-  // Note: setup() must finish within approx. 1s, or the the watchdog timer
-  // will reset the chip. Hence don't put too many requests in setup()
-  // ref: https://github.com/esp8266/Arduino/issues/34
-  
-  //Serial.print("Requesting URL: ");
-  //Serial.println(url);
-  
-/* 
-  if (!client.connected())
-    client.connect(host_google, httpsPort);
-*/
-
-  Serial.println("read form google sheet");
+      
  
  
   switch (cell)
-  {
-  
-	  case 0:	      
+  {	  
+      case 0:
 	      Serial.print("s_id = ");Serial.println(s_id); 
 	      cmd = "cmd=read&id="+s_id;
 	      cmd_all = url_google + cmd;	  
 		  //url_read = url_read + s_id;	  
           Serial.println(cmd_all); 
 		  
-		  //client.printRedir(cmd_all, host_google, googleRedirHost); 
-		  client->GET(cmd_all, host_google);
+		  Google_do(cmd_all);
 		  cPtr = Getdata_form_google();
 		  wLen = strlen(cPtr);
 		  Serial.print("wLen = ");Serial.println(wLen); 
@@ -1040,11 +1062,16 @@ void connect_to_google(int cell)
 		  {
 				Serial.print("spray_data[0] = ");Serial.println(spray_data[0]); 
 		  }
+
+		  if ((sscanf(cPtr, "%s,", &spray_data[1]))==1)
+		  {
+				Serial.print("spray_data[1] = ");Serial.println(spray_data[1]); 
+		  }		  
 		  
-		  j=1;
+		  j=2;		  
 		  
 		  for(i=0; i<wLen; i++)
-		  {	
+		  {	  
 			  if(*cPtr == ',')
 			  {
 				  if (j<=50)
@@ -1053,7 +1080,7 @@ void connect_to_google(int cell)
 					  {      
 						//rial.print("i = ");Serial.println(i); 
 						Serial.print("j = ");Serial.print(j); 
-						Serial.print("spray_data[] = ");Serial.println(spray_data[j]); 
+						Serial.print(", spray_data[] = ");Serial.println(spray_data[j]); 
 						j++;
 					  }					  
 				  }
@@ -1082,7 +1109,9 @@ void connect_to_google(int cell)
 		   Spray_frequency = spray_data[int_month*4+data_frequency];
 		   water_time_1 = spray_data[int_month*4+data_time_1];
 		   water_time_2 = spray_data[int_month*4+data_time_2];
-		   water_period = spray_data[int_month*4+data_period];
+		   water_period_RF = spray_data[int_month*4+data_period];
+		   water_period_2F = (water_period_RF/100)*60;
+		   water_period_RF = (water_period_RF%100)*60;
 
 		   if (D1S2 != Spray_frequency)
 		   {
@@ -1092,7 +1121,8 @@ void connect_to_google(int cell)
     	   Serial.print("Spray_frequency = ");Serial.println(Spray_frequency);    
 		   Serial.print("water_time_1 = ");Serial.println(water_time_1); 
 		   Serial.print("water_time_2 = ");Serial.println(water_time_2); 
-		   Serial.print("water_period = ");Serial.println(water_period); 
+		   Serial.print("water_period_2F = ");Serial.println(water_period_2F); 
+		   Serial.print("water_period_RF = ");Serial.println(water_period_RF); 
 		   
 		   Serial.print("server_spray_now = ");Serial.println(server_spray_now); 
 		   Serial.print("water_enable = ");Serial.println(water_enable); 
@@ -1103,31 +1133,24 @@ void connect_to_google(int cell)
 			  water_enable = server_spray_now;
 			  if (e_system_status == system_init) break;
 	          Serial.println("spray");
-			  e_system_status = manual;
-			  power_status_counter = water_period;
-			  digitalWrite(Spray_Enable_Pin, LOW);	   
+			  power_status_counter = water_period_2F;
+			  e_system_status = manual_2F;
+			  digitalWrite(Spray_Enable_Pin_2F, Spray_On);	   
    			  upload_period = 0;
 		  }		  
 		  
-	  break;
+      break;
 	  
-	  case 1:
-		
-	  break;
+      case 1:
+
+      break;
 	  
-	  case 2:
+      case 2:
 	  
 	      cmd = "cmd=time";
 	      cmd_all = url_google + cmd;	
-		  //client.printRedir(cmd_all, host_google, googleRedirHost);  
-		  if (client->GET(cmd_all, host_google))
-		  	{    
-		  	    Serial.print("client->GET OK ");
-			}  
-		  else{
-		  	    Serial.print("client->GET Error ");
-			}
-		  
+		  Google_do(cmd_all);
+		    
           if ((sscanf(Getdata_form_google(), "%d-%d-%d %d:%d",&int_year,&int_month,&int_date,&int_hour,&int_minute))==5)
 	      {
 			   Serial.print("int_year = ");Serial.println(int_year); 
@@ -1138,17 +1161,9 @@ void connect_to_google(int cell)
 
 		  }	
 		  
-		  delay(1000);
 	      cmd = "cmd=time&id=0";
 	      cmd_all = url_google + cmd;	
-		  //client->printRedir(cmd_all, host_google, googleRedirHost);  		  
-		  if (client->GET(cmd_all, host_google))
-			{	 
-				Serial.print("client->GET OK");
-			}  
-		  else{
-				Serial.print("client->GET Error");
-			}
+		  Google_do(cmd_all);
           
 		  if ((sscanf(Getdata_form_google(), "%d",&intData))==1)
 	      {
@@ -1160,13 +1175,15 @@ void connect_to_google(int cell)
 				   save_flag = 1;
 			   }			   
 		  }
-		  		  
+	  
+      break;
+	  
+	  case 3:
+	    Google_do(String("/macros/s/") + GScriptId + "/exec?value=Hello");
 	  break;
 
   }
-
- 	delete client;
-	client = nullptr;
+ 
 	
 }
 //====================================================================================================================
@@ -1210,3 +1227,57 @@ void Time_update(void)
 	}	
 }
 //====================================================================================================================
+void Google_do(String g_url)
+{
+
+  // Use HTTPSRedirect class to create a new TLS connection
+  g_client = new HTTPSRedirect(httpsPort);
+  g_client->setInsecure();
+  g_client->setPrintResponseBody(true);
+  g_client->setContentTypeHeader("application/json");
+  
+  Serial.print("Connecting to ");
+  Serial.println(host_google);
+
+  // Try to connect for a maximum of 5 times
+  bool flag = false;
+  for (int i=0; i<5; i++){
+    int retval = g_client->connect(host_google, httpsPort);
+    if (retval == 1) {
+       flag = true;
+       break;
+    }
+    else
+      Serial.println("Connection failed. Retrying...");
+  }
+
+  if (!flag){
+    Serial.print("Could not connect to server: ");
+    Serial.println(host_google);
+    Serial.println("Exiting...");
+    return;
+  }
+
+/*  
+  if (g_client->setFingerprint(fingerprint)) {
+    Serial.println("Certificate match.");
+  } else {
+    Serial.println("Certificate mis-match");
+  }
+*/ 
+
+  
+  // Note: setup() must finish within approx. 1s, or the the watchdog timer
+  // will reset the chip. Hence don't put too many requests in setup()
+  // ref: https://github.com/esp8266/Arduino/issues/34
+  
+
+  // fetch spreadsheet data
+  g_client->GET(g_url, host_google);
+
+  // delete HTTPSRedirect object
+  delete g_client;
+  g_client = nullptr;	
+	
+	
+}

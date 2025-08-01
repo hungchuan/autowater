@@ -10,7 +10,7 @@
 #include "HTTPSRedirect.h"
 #include "DebugMacros.h"
 
-char cStr[5][255]; //Ryan
+char cStr[5][255]; 
 
 HTTPSRedirect::HTTPSRedirect(void) : _httpsPort(443){
   Init();
@@ -207,7 +207,7 @@ void HTTPSRedirect::fetchHeader(void){
   
   while (connected()) {
     line = readStringUntil('\n');
-	
+    
     DPRINTLN(line);
     
     // HTTP headers are terminated by a CRLF ('\r\n')
@@ -270,6 +270,7 @@ void HTTPSRedirect::fetchBodyChunked(void){
 
   while (connected()){
     line = readStringUntil('\n');
+
     // Skip any empty lines
     if (line == "\r")
       continue;
@@ -285,13 +286,12 @@ void HTTPSRedirect::fetchBodyChunked(void){
     
     while (chunkSize > 0){
       line = readStringUntil('\n');
-	  //DPRINT("============line05: ");
-      //DPRINTLN(line);  
-	  strcpy(cStr[i], line.c_str()); //Ryan
-      i++;	  
       if (_printResponseBody)
-        Serial.println(line);
-
+	  {
+		strcpy(cStr[i], line.c_str());  //Ryan add
+        //Serial.println(line);  //Ryan 
+		i++;//Ryan	
+	  }
       _myResponse.body += line;
       _myResponse.body += '\n';
       

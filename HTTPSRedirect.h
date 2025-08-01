@@ -13,7 +13,7 @@
 //#define EXTRA_FNS
 #define OPTIMIZE_SPEED
 
-char* Getdata_form_google(void); //Ryan
+char* Getdata_form_google(void);
 
 class HTTPSRedirect : public WiFiClientSecure {
   private:
